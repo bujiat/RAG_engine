@@ -1,0 +1,31 @@
+embedding_model: BAAI/bge-large-zh-v1.5
+storage:
+  backend: chroma
+  chroma_path: ./vector_store
+  pinecone_api_key: ""
+  pinecone_index: ""
+google_api_key: ""
+google_cx: ""
+preprocess:
+  chunk_size: 400
+  chunk_overlap: 50
+  remove_patterns:
+    - "^第?\\s?\\d+\\s?页$"
+    - "^Page\\s+\\d+$"
+    - "^copyright.*$"
+    - "^版权所有.*$"
+retrieval:
+  top_k: 5
+  report_output_dir: ./retrieval_reports
+llm:
+  provider: deepseek  # "deepseek" 或 "mock"
+  api_key: ""  # DeepSeek API Key（也可以在.env中设置DEEPSEEK_API_KEY）
+  model: deepseek-chat  # DeepSeek: deepseek-chat, deepseek-coder
+  temperature: 0.7
+  max_tokens: 2000
+answer:
+  enable_google_search: true
+  num_google_results: 3
+  output_dir: ./answers
+  output_format: markdown  # "markdown" 或 "json"
+
