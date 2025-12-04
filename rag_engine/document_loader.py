@@ -1,19 +1,14 @@
 """
 文档解析工具：支持 PDF、Word、Markdown。
+延迟导入 langchain loaders 以避免 torch DLL 问题。
 """
 
 from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Callable, Dict, List
+from typing import Callable, Dict, List, Optional
 
-from langchain_community.document_loaders import (
-    Docx2txtLoader,
-    PyPDFLoader,
-    TextLoader,
-    UnstructuredMarkdownLoader,
-)
 from langchain_core.documents import Document
 
 from .types import ParsedDocument
@@ -24,17 +19,65 @@ class UnsupportedDocumentError(Exception):
 
 
 class DocumentParser:
+    """文档解析器，延迟加载 langchain loaders 以避免 torch DLL 问题"""
+    
     def __init__(self) -> None:
-        self._loaders: Dict[str, Callable[[Path], List[Document]]] = {
-            ".pdf": lambda path: PyPDFLoader(str(path)).load(),
-            ".docx": lambda path: Docx2txtLoader(str(path)).load(),
-            ".md": lambda path: UnstructuredMarkdownLoader(str(path)).load(),
-            ".txt": lambda path: TextLoader(str(path), encoding="utf-8").load(),
-            # .doc 格式需要额外依赖，暂不支持
-            # 如需支持 .doc，需要安装 python-docx 或 unstructured 库
-        }
+        self._loaders: Dict[str, Callable[[Path], List[Document]]] = {}
+        self._loader_classes: Optional[Dict[str, type]] = None
+    
+    def _get_loaders(self) -> Dict[str, type]:
+        """延迟导入 loaders，避免模块级别导入触发 torch"""
+        if self._loader_classes is not None:
+            return self._loader_classes
+        
+        try:
+            from langchain_community.document_loaders import (
+                Docx2txtLoader,
+                PyPDFLoader,
+                TextLoader,
+                UnstructuredMarkdownLoader,
+            )
+            self._loader_classes = {
+                "PyPDFLoader": PyPDFLoader,
+                "Docx2txtLoader": Docx2txtLoader,
+                "TextLoader": TextLoader,
+                "UnstructuredMarkdownLoader": UnstructuredMarkdownLoader,
+            }
+            return self._loader_classes
+        except Exception as e:
+            # 如果导入失败（例如 torch DLL 问题），使用空的字典
+            import warnings
+            warnings.warn(
+                f"无法加载 langchain_community document loaders: {e}。"
+                f"文档解析功能将不可用。",
+                UserWarning
+            )
+            self._loader_classes = {}
+            return self._loader_classes
+    
+    def _ensure_loaders_initialized(self):
+        """确保加载器已初始化（延迟到真正使用时）"""
+        if self._loaders:
+            return
+        
+        loader_classes = self._get_loaders()
+        
+        if loader_classes.get("PyPDFLoader"):
+            self._loaders[".pdf"] = lambda path: loader_classes["PyPDFLoader"](str(path)).load()
+        
+        if loader_classes.get("Docx2txtLoader"):
+            self._loaders[".docx"] = lambda path: loader_classes["Docx2txtLoader"](str(path)).load()
+        
+        if loader_classes.get("UnstructuredMarkdownLoader"):
+            self._loaders[".md"] = lambda path: loader_classes["UnstructuredMarkdownLoader"](str(path)).load()
+        
+        if loader_classes.get("TextLoader"):
+            self._loaders[".txt"] = lambda path: loader_classes["TextLoader"](str(path), encoding="utf-8").load()
 
     def parse(self, path: Path) -> ParsedDocument:
+        # 延迟初始化加载器（只在真正使用时才导入）
+        self._ensure_loaders_initialized()
+        
         # 确保路径是绝对路径且存在
         if not path.is_absolute():
             path = path.resolve()
@@ -51,11 +94,24 @@ class DocumentParser:
         if not documents:
             raise ValueError(f"未能从文档中读取到内容: {path}")
 
-        # 合并所有文档内容
+        # 合并所有文档内容，同时保留页码信息
         content_parts = []
+        page_boundaries = []  # 记录每页在合并内容中的位置
+        current_position = 0
+        
         for doc in documents:
             if doc.page_content and doc.page_content.strip():
-                content_parts.append(doc.page_content.strip())
+                page_content = doc.page_content.strip()
+                content_parts.append(page_content)
+                
+                # 记录页码和位置信息
+                page_num = doc.metadata.get("page", len(page_boundaries))
+                page_boundaries.append({
+                    "page": page_num,
+                    "start": current_position,
+                    "end": current_position + len(page_content),
+                })
+                current_position += len(page_content) + 1  # +1 for newline
         
         content = "\n".join(content_parts)
         
@@ -75,6 +131,8 @@ class DocumentParser:
         document_id = self._build_document_id(path, content)
 
         merged_metadata = self._merge_metadata(path, documents)
+        # 保存页码边界信息，用于后续分段时推断页码
+        merged_metadata["_page_boundaries"] = page_boundaries
 
         return ParsedDocument(
             document_id=document_id,
@@ -143,4 +201,3 @@ class DocumentParser:
             # 以首个文档的元数据为基础（例如页码）。
             meta.update(documents[0].metadata or {})
         return meta
-

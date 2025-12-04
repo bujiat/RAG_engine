@@ -227,10 +227,59 @@ class AnswerGenerator:
         if "filename" in metadata:
             parts.append(f"文件: {metadata['filename']}")
         if "page" in metadata:
-            parts.append(f"页码: {metadata['page']}")
+            page = metadata["page"]
+            if page is not None and page >= 0:
+                parts.append(f"页码: {page + 1}")  # 显示时从1开始，存储时从0开始
+            else:
+                parts.append(f"页码: 未知")
         if "document_id" in metadata:
             parts.append(f"文档ID: {metadata['document_id'][:8]}...")
         return " | ".join(parts) if parts else "未知来源"
+    
+    @staticmethod
+    def _truncate_text_smart(text: str, max_length: int = 300) -> str:
+        """
+        智能截断文本：按单词边界或句子边界截断，避免切断单词。
+        
+        Args:
+            text: 待截断的文本
+            max_length: 最大长度（字符数）
+        
+        Returns:
+            截断后的文本
+        """
+        if len(text) <= max_length:
+            return text
+        
+        # 先尝试在句子边界截断
+        truncated = text[:max_length]
+        
+        # 查找最后一个句号、问号、感叹号（英文和中文）
+        sentence_endings = ['. ', '。', '! ', '！', '? ', '？', '\n']
+        last_sentence_end = -1
+        
+        for ending in sentence_endings:
+            pos = truncated.rfind(ending)
+            if pos > max_length * 0.7:  # 在70%位置之后才考虑截断
+                last_sentence_end = max(last_sentence_end, pos + len(ending))
+        
+        if last_sentence_end > 0:
+            return text[:last_sentence_end].strip() + "..."
+        
+        # 如果没有找到句子边界，尝试在单词边界截断（针对英文）
+        # 查找最后一个空格
+        last_space = truncated.rfind(' ')
+        if last_space > max_length * 0.8:  # 在80%位置之后才考虑截断
+            return text[:last_space].strip() + "..."
+        
+        # 如果都不行，直接截断（但尽量避免在单词中间）
+        # 查找最后一个非字母数字字符
+        for i in range(max_length - 1, max(int(max_length * 0.9), 0), -1):
+            if not text[i].isalnum():
+                return text[:i + 1].strip() + "..."
+        
+        # 最后的选择：直接截断
+        return truncated.strip() + "..."
 
     def _extract_citations(
         self,
@@ -242,18 +291,21 @@ class AnswerGenerator:
 
         # 添加检索结果的引用
         for result in retrieval_results:
+            # 按单词边界截断文本，避免切断单词
+            preview_text = self._truncate_text_smart(result.text, max_length=300)
+            
             citations.append(
                 AnswerCitation(
                     source_type="retrieval",
                     source_id=result.chunk_id,
-                    text=result.text[:200] + "..." if len(result.text) > 200 else result.text,
+                    text=preview_text,
                     metadata={
                         "document_id": result.document_id,
                         "filename": result.metadata.get("filename", "未知"),
-                        "page": result.metadata.get("page", "未知"),
+                        "page": result.metadata.get("page", -1),  # 使用-1表示未知，而不是"未知"
                         "similarity_score": result.similarity_score,
                     },
-                    confidence=min(result.similarity_score, 1.0),  # 相似度作为置信度
+                    confidence=max(0.0, min(result.similarity_score, 1.0)),  # 确保置信度在0-1之间
                 )
             )
 
@@ -356,9 +408,11 @@ class AnswerGenerator:
             ])
 
             if citation.source_type == "retrieval":
+                page = citation.metadata.get('page', -1)
+                page_display = f"{page + 1}" if page is not None and page >= 0 else "未知"
                 lines.extend([
                     f"- **文档**: {citation.metadata.get('filename', '未知')}",
-                    f"- **页码**: {citation.metadata.get('page', '未知')}",
+                    f"- **页码**: {page_display}",
                     f"- **相似度**: {citation.metadata.get('similarity_score', 0):.4f}",
                 ])
             elif citation.source_type == "google_search":

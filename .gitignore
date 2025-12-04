@@ -32,46 +32,36 @@ env/
 *.swp
 *.swo
 *~
-
-# 向量数据库
-vector_store/
-*.sqlite3
-*.db
-
-# 缓存和临时文件
-google_search_cache/
-retrieval_reports/
-answers/
-*.log
-*.cache
-
-# 操作系统
 .DS_Store
-Thumbs.db
-desktop.ini
 
-# 测试和覆盖率
-.pytest_cache/
-.coverage
-htmlcov/
-.tox/
-
-# Jupyter Notebook
-.ipynb_checkpoints
-
-# 其他
-*.bak
-*.tmp
-
-# 版本控制和反馈数据库
-version_db.json
-feedback_db.json
-
-# 评估报告
-evaluation_reports/
-
-# 环境变量文件（如果包含敏感信息）
+# Environment variables
 .env
 .env.local
-开发计划.md
-需求说明.md
+
+# Project specific
+vector_store/
+*.db
+*.sqlite3
+version_db.json
+answers/
+retrieval_reports/
+evaluation_reports/
+google_search_cache/
+*.log
+
+# Test coverage
+htmlcov/
+.coverage
+.coverage.*
+.pytest_cache/
+.tox/
+
+# Model cache (optional, can be large)
+models/
+*.bin
+*.safetensors
+
+# Temporary files
+*.tmp
+*.bak
+*.swp

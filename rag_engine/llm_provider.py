@@ -8,6 +8,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
+import requests
+
 
 @dataclass
 class LLMResponse:
@@ -47,7 +49,7 @@ class MockLLMProvider(BaseLLMProvider):
 
 
 class DeepSeekProvider(BaseLLMProvider):
-    """DeepSeek API提供商（兼容 OpenAI API 格式）"""
+    """DeepSeek API提供商（直接使用 HTTP 请求，不依赖 openai 库）"""
 
     def __init__(
         self,
@@ -65,19 +67,8 @@ class DeepSeekProvider(BaseLLMProvider):
             temperature: 温度参数
             max_tokens: 最大token数
         """
-        try:
-            import openai
-            # DeepSeek 使用 OpenAI 兼容的 API，但需要设置 base_url
-            self.client = openai.OpenAI(
-                api_key=api_key,
-                base_url="https://api.deepseek.com/v1",
-            )
-        except ImportError:
-            raise ImportError(
-                "openai package not installed. "
-                "Install it with: pip install openai"
-            )
-        
+        self.api_key = api_key
+        self.api_url = "https://api.deepseek.com/v1/chat/completions"
         self.model = model
         self.temperature = temperature
         self.max_tokens = max_tokens
@@ -88,35 +79,68 @@ class DeepSeekProvider(BaseLLMProvider):
         temperature = kwargs.get("temperature", self.temperature)
         max_tokens = kwargs.get("max_tokens", self.max_tokens)
         
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": "你是一个专业的AI助手，能够基于提供的上下文信息回答问题。"},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        
         try:
-            response = self.client.chat.completions.create(
-                model=model,
-                messages=[
-                    {"role": "system", "content": "你是一个专业的AI助手，能够基于提供的上下文信息回答问题。"},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=temperature,
-                max_tokens=max_tokens,
+            response = requests.post(
+                self.api_url,
+                headers=headers,
+                json=payload,
+                timeout=60,
             )
+            response.raise_for_status()
             
-            # 获取响应内容
-            if not response.choices or len(response.choices) == 0:
+            data = response.json()
+            
+            # 解析响应
+            if "choices" not in data or not data["choices"]:
                 raise RuntimeError("DeepSeek API returned no choices")
             
-            message = response.choices[0].message
-            content = message.content if message.content else ""
+            choice = data["choices"][0]
+            message = choice.get("message", {})
+            content = message.get("content", "")
             
-            usage = {
-                "prompt_tokens": response.usage.prompt_tokens,
-                "completion_tokens": response.usage.completion_tokens,
-                "total_tokens": response.usage.total_tokens,
-            } if response.usage else None
+            # 解析使用统计
+            usage = None
+            if "usage" in data:
+                usage_data = data["usage"]
+                usage = {
+                    "prompt_tokens": usage_data.get("prompt_tokens", 0),
+                    "completion_tokens": usage_data.get("completion_tokens", 0),
+                    "total_tokens": usage_data.get("total_tokens", 0),
+                }
             
             return LLMResponse(
                 content=content,
                 model=model,
                 usage=usage,
             )
+        except requests.exceptions.RequestException as e:
+            error_msg = str(e)
+            if hasattr(e, "response") and e.response is not None:
+                try:
+                    error_data = e.response.json()
+                    if "error" in error_data and "message" in error_data["error"]:
+                        error_msg = error_data["error"]["message"]
+                    elif e.response.text:
+                        error_msg = e.response.text
+                except Exception:
+                    if e.response.text:
+                        error_msg = e.response.text
+            raise RuntimeError(f"DeepSeek API error: {error_msg}") from e
         except Exception as e:
             raise RuntimeError(f"DeepSeek API error: {str(e)}") from e
 

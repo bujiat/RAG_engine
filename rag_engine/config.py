@@ -31,8 +31,10 @@ class StorageConfig:
 
 @dataclass
 class PreprocessConfig:
-    chunk_size: int = 400
+    chunk_size: int = 600  # 最终chunk的目标大小（语义分段时会更大，字符分段时严格限制）
     chunk_overlap: int = 50
+    use_semantic_split: bool = True  # 是否使用语义分段
+    semantic_similarity_threshold: float = 0.6  # 语义相似度阈值（0-1）
     remove_patterns: tuple[str, ...] = (
         r"^第?\s?\d+\s?页$",
         r"^Page\s+\d+$",
@@ -119,8 +121,10 @@ def load_config(path: Path | None = None) -> EngineConfig:
 
     preprocess_raw = raw.get("preprocess", {})
     preprocess = PreprocessConfig(
-        chunk_size=int(preprocess_raw.get("chunk_size", 400)),
+        chunk_size=int(preprocess_raw.get("chunk_size", 600)),  # 默认600，语义分段更合适
         chunk_overlap=int(preprocess_raw.get("chunk_overlap", 50)),
+        use_semantic_split=bool(preprocess_raw.get("use_semantic_split", True)),
+        semantic_similarity_threshold=float(preprocess_raw.get("semantic_similarity_threshold", 0.7)),
         remove_patterns=tuple(preprocess_raw.get("remove_patterns", PreprocessConfig().remove_patterns)),
     )
 

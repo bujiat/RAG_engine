@@ -33,8 +33,11 @@ class RAGEngine:
     def __init__(self, config: EngineConfig) -> None:
         self.config = config
         self._parser = DocumentParser()
-        self._preprocess = PreprocessPipeline(config.preprocess)
         self._embedding_provider = EmbeddingProvider(config.embedding_model)
+        # 传递 embedding_provider 给 PreprocessPipeline（用于语义分段）
+        self._preprocess = PreprocessPipeline(
+            config.preprocess, embedding_provider=self._embedding_provider
+        )
         self._vector_store: BaseVectorStore = build_vector_store(
             config.storage, self._embedding_provider.embedding
         )

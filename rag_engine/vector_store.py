@@ -219,6 +219,11 @@ class ChromaVectorStore(BaseVectorStore):
         for idx, chunk_id in enumerate(ids):
             distance = distances[idx]
             similarity = 1.0 - distance  # 余弦距离转相似度
+            
+            # 确保相似度在合理范围内（0-1），处理异常情况
+            # 如果distance > 1.0（不应该发生），确保similarity >= 0
+            similarity = max(0.0, min(1.0, similarity))
+            
             metadata = metadatas[idx] if idx < len(metadatas) else {}
             text = texts[idx] if idx < len(texts) else ""
             
